@@ -24,7 +24,9 @@ sim-first) — see [rover/README.md](rover/README.md).
 Authoritative plans, designs, and per-task measurement records live in OpenSpec:
 [smolvla-edge-deployment](openspec/changes/smolvla-edge-deployment/) (38/38) ·
 [ros2-cpp-async-deployment](openspec/changes/ros2-cpp-async-deployment/) (34/34) ·
-[rover-vla-sim-first](openspec/changes/rover-vla-sim-first/) (active).
+[rover-vla-sim-first](openspec/changes/rover-vla-sim-first/) (active) ·
+[rover-bev-frontend](openspec/changes/rover-bev-frontend/) (proposed — BEV front-end + a Nav2
+baseline to measure it against).
 
 ---
 

@@ -10,6 +10,10 @@ install(
     scripts/goal_memory_node.py
     scripts/goal_projection.py
     scripts/goal_acquisition_node.py
+    scripts/bev_labels.py
+    scripts/bev_projection.py
+    scripts/bev_segmenter.py
+    scripts/bev_node.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

@@ -1,0 +1,79 @@
+{
+  "split": "hue",
+  "weights": "rover/data/ground_unet_hue.pt",
+  "holdout_bins": [
+    2,
+    3
+  ],
+  "test_episodes": 19,
+  "test_frames": 252,
+  "col_stride": 4,
+  "methods": {
+    "unet": {
+      "all": {
+        "all": {
+          "episodes": 19,
+          "frames": 252,
+          "ground_iou": 0.9398,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0233,
+          "contact_dr_m_p90": 2.3182
+        }
+      },
+      "hue_bin": {
+        "2": {
+          "episodes": 10,
+          "frames": 153,
+          "ground_iou": 0.9396,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0219,
+          "contact_dr_m_p90": 1.863
+        },
+        "3": {
+          "episodes": 9,
+          "frames": 99,
+          "ground_iou": 0.9402,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0271,
+          "contact_dr_m_p90": 3.0373
+        }
+      },
+      "scene": {
+        "corridor": {
+          "episodes": 12,
+          "frames": 148,
+          "ground_iou": 0.9005,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0258,
+          "contact_dr_m_p90": 3.0092
+        },
+        "open_ground": {
+          "episodes": 7,
+          "frames": 104,
+          "ground_iou": 0.9957,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0073,
+          "contact_dr_m_p90": 0.2561
+        }
+      },
+      "sun_bin": {
+        "bright": {
+          "episodes": 7,
+          "frames": 98,
+          "ground_iou": 0.9918,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0219,
+          "contact_dr_m_p90": 0.2157
+        },
+        "dim": {
+          "episodes": 12,
+          "frames": 154,
+          "ground_iou": 0.9067,
+          "contact_dv_px_median": 1.0,
+          "contact_dr_m_median": 0.0244,
+          "contact_dr_m_p90": 5.2572
+        }
+      }
+    }
+  }
+}
