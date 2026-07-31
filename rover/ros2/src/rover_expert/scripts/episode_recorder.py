@@ -3,6 +3,7 @@
 
 Writes one episode directory:
   frames/%06d.jpg      RGB at the camera rate (15 Hz), native 1280x800, q90
+  labels/%06d.png      semantic label ids, same index and stamp (--labels only)
   frames.jsonl         {"i": idx, "t": sim time of the image header}
   gt_pose.jsonl        {"t", "x", "y", "yaw", "vx", "vy"}   50 Hz GT odom
   state.jsonl          {"t", "speed", "yaw_rate", "steering"}  50 Hz
@@ -37,7 +38,7 @@ def stamp_s(header):
 
 
 class Recorder(Node):
-    def __init__(self, out):
+    def __init__(self, out, labels=False):
         super().__init__('episode_recorder', parameter_overrides=[
             Parameter('use_sim_time', Parameter.Type.BOOL, True)])
         self.out = out
@@ -50,6 +51,18 @@ class Recorder(Node):
         self.have_info = False
         self.last_state_t = None
 
+        # Label capture (change rover-bev-frontend, task 1.3). The RGB and
+        # label sensors are two gz renders of the same pose, so a pair is
+        # matched on the header stamp rather than assumed frame-aligned: an
+        # unpaired frame is dropped instead of being silently mis-taught.
+        self.labels = labels
+        self.pend_rgb = {}
+        self.pend_lab = {}
+        if labels:
+            os.makedirs(f'{out}/labels', exist_ok=True)
+            self.create_subscription(Image, '/vla_camera/labels',
+                                     self.on_label, 10)
+
         self.create_subscription(Image, '/vla_camera/image', self.on_image, 10)
         self.create_subscription(CameraInfo, '/vla_camera/camera_info',
                                  self.on_info, 1)
@@ -60,10 +73,42 @@ class Recorder(Node):
 
     def on_image(self, m):
         img = np.frombuffer(bytes(m.data), np.uint8).reshape(m.height, m.width, 3)
+        if not self.labels:
+            self.write_frame(img, None, stamp_s(m.header))
+            return
+        key = (m.header.stamp.sec, m.header.stamp.nanosec)
+        lab = self.pend_lab.pop(key, None)
+        if lab is None:
+            self.stash(self.pend_rgb, key, img)
+        else:
+            self.write_frame(img, lab, stamp_s(m.header))
+
+    def on_label(self, m):
+        # gz semantic labels_map is rgb8 with the id replicated per channel.
+        n = 3 if m.encoding in ('rgb8', 'bgr8') else 1
+        lab = np.frombuffer(bytes(m.data), np.uint8).reshape(
+            m.height, m.width, n)[:, :, 0]
+        key = (m.header.stamp.sec, m.header.stamp.nanosec)
+        img = self.pend_rgb.pop(key, None)
+        if img is None:
+            self.stash(self.pend_lab, key, lab)
+        else:
+            self.write_frame(img, lab, stamp_s(m.header))
+
+    @staticmethod
+    def stash(d, key, val, cap=8):
+        d[key] = val
+        while len(d) > cap:                     # its partner never arrived
+            d.pop(next(iter(d)))
+
+    def write_frame(self, img, lab, t):
         cv2.imwrite(f'{self.out}/frames/{self.i:06d}.jpg',
                     cv2.cvtColor(img, cv2.COLOR_RGB2BGR),
                     [cv2.IMWRITE_JPEG_QUALITY, 90])
-        self.f_frames.write(json.dumps({'i': self.i, 't': stamp_s(m.header)}) + '\n')
+        if lab is not None:
+            # PNG, not JPEG: label ids are categorical and must not be filtered.
+            cv2.imwrite(f'{self.out}/labels/{self.i:06d}.png', lab)
+        self.f_frames.write(json.dumps({'i': self.i, 't': t}) + '\n')
         self.i += 1
 
     def on_info(self, m):
@@ -108,10 +153,13 @@ class Recorder(Node):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--labels', action='store_true',
+                    help='also record labels/%%06d.png from /vla_camera/labels '
+                         '(needs the sim launched with labels:=true)')
     args = ap.parse_args()
 
     rclpy.init()
-    node = Recorder(args.out)
+    node = Recorder(args.out, labels=args.labels)
     stop = {'flag': False}
 
     def handler(signum, frame):

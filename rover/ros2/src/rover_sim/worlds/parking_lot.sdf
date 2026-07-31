@@ -27,6 +27,7 @@
 
     <model name="ground_plane">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>
       <link name="link">
         <collision name="collision">
           <geometry>
@@ -49,6 +50,7 @@
     <!-- Five bay divider lines: bays 0.4 m wide, 0.7 m deep, along +x at x=4 -->
     <model name="bay_lines">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>
       <pose>4.0 0 0.001 0 0 0</pose>
       <link name="link">
         <visual name="line_0">
@@ -81,6 +83,7 @@
 
     <model name="parked_a">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>3</label></plugin>
       <pose>4.0 -0.6 0.06 0 0 0</pose>
       <link name="link">
         <collision name="collision">
@@ -95,6 +98,7 @@
 
     <model name="parked_b">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>3</label></plugin>
       <pose>4.0 0.6 0.06 0 0 0</pose>
       <link name="link">
         <collision name="collision">

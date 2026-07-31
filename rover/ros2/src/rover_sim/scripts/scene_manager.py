@@ -33,6 +33,24 @@ import subprocess
 import sys
 
 MAX_PROPS = 10
+
+# Semantic label ids for the segmentation camera (change rover-bev-frontend,
+# task 1.3). Mirror of rover_runtime/scripts/bev_labels.py, which is the
+# authority; test_bev_projection.py::label_ids_agree_across_packages parses
+# both files plus the xacro and fails if they drift. The plugin is emitted
+# unconditionally -- gz ignores it when no segmentation sensor is rendering,
+# so labelled and unlabelled runs spawn byte-identical scenes otherwise.
+LABEL_GROUND = 1
+LABEL_PROP = 2
+LABEL_STRUCTURE = 3
+LABEL_ROVER = 4
+
+
+def label_plugin(label: int) -> str:
+    return ('<plugin filename="gz-sim-label-system" '
+            f'name="gz::sim::systems::Label"><label>{label}</label></plugin>')
+
+
 SHAPES = {
     'barrel': ('cylinder', {'radius': 0.15, 'length': 0.5}),
     'pillar': ('cylinder', {'radius': 0.08, 'length': 0.8}),
@@ -205,6 +223,7 @@ def prop_sdf(p: Prop) -> str:
     return (f'<?xml version="1.0"?><sdf version="1.9">'
             f'<model name="{p.name}"><static>true</static>'
             f'<pose>{p.x} {p.y} {z} 0 0 {p.yaw}</pose>'
+            f'{label_plugin(LABEL_PROP)}'
             f'<link name="link">'
             f'<collision name="c"><geometry>{geom}</geometry></collision>'
             f'<visual name="v"><geometry>{geom}</geometry>{mat}</visual>'
@@ -217,6 +236,7 @@ def ground_sdf(rgb) -> str:
     # with the base ground plane at grazing view angles (measured artifact).
     return ('<?xml version="1.0"?><sdf version="1.9">'
             '<model name="ep_ground"><static>true</static>'
+            f'{label_plugin(LABEL_GROUND)}'
             '<pose>4 0 0.005 0 0 0</pose><link name="link">'
             '<visual name="v"><geometry><box><size>30 30 0.01</size></box></geometry>'
             f'<material><ambient>{r} {g} {b} 1</ambient>'
@@ -251,7 +271,14 @@ def set_sun(world: str, cfg: EpisodeConfig):
     az = math.radians(cfg.sun_azimuth_deg)
     d = (-math.cos(el) * math.cos(az), -math.cos(el) * math.sin(az),
          -math.sin(el))
-    i = cfg.sun_intensity
+    # sun_intensity is sampled around 1.0 and reaches ~1.15, but an SDF colour
+    # component above 1 is rejected outright ("Error Code 34 ... value <diffuse>
+    # 1.140 ... is invalid"), the light never spawns, and run_episode.py aborts
+    # the whole episode. Measured on the task-1.3 label capture: 10 of 27
+    # episodes with sun_intensity > 1 produced no frames at all, which silently
+    # thins the dataset at exactly the bright end of the lighting axis. Clamped
+    # rather than re-sampled so existing seeds keep their scene layout.
+    i = min(cfg.sun_intensity, 1.0)
     sdf = ('<?xml version="1.0"?><sdf version="1.9">'
            '<light name="ep_light" type="directional">'
            '<cast_shadows>true</cast_shadows>'

@@ -26,6 +26,7 @@
 
     <model name="ground_plane">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>
       <link name="link">
         <collision name="collision">
           <geometry>
@@ -47,6 +48,7 @@
 
     <model name="wall_left">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>3</label></plugin>
       <pose>3.0 0.9 0.25 0 0 0</pose>
       <link name="link">
         <collision name="collision">
@@ -64,6 +66,7 @@
 
     <model name="wall_right">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>3</label></plugin>
       <pose>3.0 -0.9 0.25 0 0 0</pose>
       <link name="link">
         <collision name="collision">

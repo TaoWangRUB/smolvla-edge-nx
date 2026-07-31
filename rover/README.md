@@ -12,6 +12,10 @@ available hardware (4 GB A2000; Titan X has no RT cores) — decision record in 
 - [tasks.md](../openspec/changes/rover-vla-sim-first/tasks.md) — M0–M4 milestones with per-task DONE records and measured numbers
 - specs: [sim-environment](../openspec/changes/rover-vla-sim-first/specs/rover-sim-environment/spec.md) · [expert-datagen](../openspec/changes/rover-vla-sim-first/specs/rover-expert-datagen/spec.md) · [waypoint-policy](../openspec/changes/rover-vla-sim-first/specs/rover-waypoint-policy/spec.md) · [async-control](../openspec/changes/rover-vla-sim-first/specs/rover-async-control/spec.md) · [grounding-eval](../openspec/changes/rover-vla-sim-first/specs/rover-grounding-eval/spec.md) · [sim2real](../openspec/changes/rover-vla-sim-first/specs/rover-sim2real-deployment/spec.md)
 
+Follow-on change (proposed): [rover-bev-frontend](../openspec/changes/rover-bev-frontend/) —
+decisions B1–B8: an IPM BEV front-end, odom-frame accumulation, a Nav2 Smac Hybrid-A* baseline
+on the unchanged chunk contract, and a pre-registered bake-off that absorbs the open 2.12 gate.
+
 ## Layout
 
 | Path | Contents |
@@ -87,6 +91,28 @@ sun (spawned as an `ep_light` entity — runtime `light_config` never reaches th
 render scene), ground-color slab (skipped in `parking_lot` to keep bay lines), prop
 layout, spawn pose, goal + canonical instruction. Deferred to M1+: weather, exposure,
 extrinsic jitter, sensor noise, texture-level materials.
+
+### Semantic label capture (BEV ground segmenter, [rover-bev-frontend](../openspec/changes/rover-bev-frontend/) task 1.3)
+
+```bash
+ros2 launch rover_sim sim_bringup.launch.py labels:=true world:=.../open_ground.sdf
+ros2 run rover_expert run_episode.py --scene open_ground --seed 1000 --labels --out-root ...
+bash rover/datagen/capture_labels.sh        # all three families, ~35 s/episode
+```
+
+`labels:=true` adds a `type="segmentation"` sensor co-located with the RGB camera and with
+identical intrinsics, so a label pixel and an image pixel are the same ray. Off by default —
+it is a second full-resolution render pass. Ids (`rover_runtime/bev_labels.py` is the
+authority; `scene_manager.py` and the xacro mirror it, and a test parses all three):
+`0` unlabelled background, `1` ground, `2` prop, `3` structure, `4` the rover itself.
+
+- The gz topic is `<sensor topic>/labels_map`, **not** the sensor topic; the launch file
+  bridges it back to `/vla_camera/labels`. It is `rgb8` with the id in all three channels.
+- The `Label` plugin for the rover must live **inside the existing reference-less `<gazebo>`
+  block**. A second one makes `urdf2sdf` drop the `gz_ros2_control` system plugin, and the
+  controllers then fail to load with a bare "Failed loading controller" (measured).
+- Anything without a `Label` plugin reads as `0`, i.e. not-ground — a forgotten annotation
+  becomes an obstacle rather than free space, which is the safe direction to fail.
 
 ### Ops gotchas (all discovered the hard way)
 

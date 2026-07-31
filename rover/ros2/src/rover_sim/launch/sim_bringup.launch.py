@@ -40,6 +40,10 @@ def generate_launch_description() -> LaunchDescription:
         'world', default_value=default_world, description='SDF world file.')
     declare_gui = DeclareLaunchArgument(
         'gui', default_value='false', description='Run the Gazebo GUI client.')
+    declare_labels = DeclareLaunchArgument(
+        'labels', default_value='false',
+        description='Render the semantic label camera (task 1.3 capture only; '
+                    'a second full-resolution render pass, so off by default).')
     declare_x = DeclareLaunchArgument('x', default_value='0.0')
     declare_y = DeclareLaunchArgument('y', default_value='0.0')
     declare_z = DeclareLaunchArgument('z', default_value='0.1')
@@ -63,7 +67,9 @@ def generate_launch_description() -> LaunchDescription:
         output='screen',
         parameters=[{
             'robot_description': ParameterValue(
-                Command(['xacro ', xacro_file]), value_type=str),
+                Command(['xacro ', xacro_file,
+                         ' labels:=', LaunchConfiguration('labels')]),
+                value_type=str),
             **use_sim_time,
         }],
     )
@@ -94,6 +100,22 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[use_sim_time],
     )
 
+    # gz publishes the semantic map on <sensor topic>/labels_map; renamed here
+    # so the ROS-side contract stays the single topic /vla_camera/labels that
+    # bev_node and episode_recorder document. rgb8 with the id in all three
+    # channels -- consumers flatten it (bev_labels.is_ground).
+    labels_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        arguments=[
+            '/vla_camera/labels/labels_map@sensor_msgs/msg/Image[gz.msgs.Image',
+        ],
+        remappings=[('/vla_camera/labels/labels_map', '/vla_camera/labels')],
+        output='screen',
+        parameters=[use_sim_time],
+        condition=IfCondition(LaunchConfiguration('labels')),
+    )
+
     state_publisher = Node(
         package='rover_sim',
         executable='state_publisher.py',
@@ -120,6 +142,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         declare_world,
         declare_gui,
+        declare_labels,
         declare_x,
         declare_y,
         declare_z,
@@ -127,6 +150,7 @@ def generate_launch_description() -> LaunchDescription:
         gazebo_full,
         robot_state_publisher,
         bridge,
+        labels_bridge,
         state_publisher,
         spawn_entity,
         controllers_after_spawn,

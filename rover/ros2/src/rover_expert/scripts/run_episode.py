@@ -26,6 +26,9 @@ def main():
     ap.add_argument('--seed', type=int, required=True)
     ap.add_argument('--out-root', required=True)
     ap.add_argument('--cruise', type=float, default=0.5)
+    ap.add_argument('--labels', action='store_true',
+                    help='record semantic label images too (task 1.3 capture;\n'
+                         'requires sim_bringup launched with labels:=true)')
     args = ap.parse_args()
 
     ep_dir = os.path.join(args.out_root, f'{args.scene}_seed{args.seed:05d}')
@@ -45,7 +48,7 @@ def main():
     # just the ros2-run wrapper (measured: wrapper swallowed SIGINT and the
     # recorder kept logging across episodes).
     rec = subprocess.Popen(['ros2', 'run', 'rover_expert', 'episode_recorder.py',
-                            '--out', ep_dir],
+                            '--out', ep_dir] + (['--labels'] if args.labels else []),
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            preexec_fn=os.setsid)
     time.sleep(1.0)

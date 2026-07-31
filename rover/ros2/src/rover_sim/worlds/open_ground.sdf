@@ -27,6 +27,7 @@
 
     <model name="ground_plane">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>
       <link name="link">
         <collision name="collision">
           <geometry>

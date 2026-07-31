@@ -33,6 +33,14 @@
   <xacro:property name="vla_cam_rate" value="15"/>
 
   <xacro:arg name="ns" default="ackermann"/>
+  <!-- Semantic label ids (rover-bev-frontend B3). 0 stays gz's "unlabelled"
+       background (sky, anything not annotated), so ground is explicit. Mirror
+       of rover_runtime/bev_labels.py — change both or neither. -->
+  <xacro:arg name="labels" default="false"/>
+  <xacro:property name="LABEL_GROUND" value="1"/>
+  <xacro:property name="LABEL_PROP" value="2"/>
+  <xacro:property name="LABEL_STRUCTURE" value="3"/>
+  <xacro:property name="LABEL_ROVER" value="4"/>
 
   <material name="gray">
     <color rgba="0.4 0.4 0.4 1.0"/>
@@ -202,6 +210,33 @@
       </camera>
       <always_on>1</always_on>
     </sensor>
+    <!-- Semantic label camera (change rover-bev-frontend, task 1.3): the
+         teacher for the ground segmenter. Co-located with the RGB sensor and
+         given identical intrinsics, so a label pixel and an image pixel are
+         the same ray and no resampling is needed. OFF by default: it is a
+         second 1280x800 render pass and is only wanted during label capture.
+         Publishes vla_camera/labels/labels_map (rgb8, label in every channel
+         for segmentation_type=semantic) and .../colored_map. -->
+    <xacro:if value="$(arg labels)">
+      <sensor name="vla_labels" type="segmentation">
+        <update_rate>${vla_cam_rate}</update_rate>
+        <topic>vla_camera/labels</topic>
+        <gz_frame_id>$(arg ns)/vla_camera_optical</gz_frame_id>
+        <camera>
+          <segmentation_type>semantic</segmentation_type>
+          <horizontal_fov>${vla_cam_hfov}</horizontal_fov>
+          <image>
+            <width>${vla_cam_width}</width>
+            <height>${vla_cam_height}</height>
+          </image>
+          <clip>
+            <near>0.02</near>
+            <far>50.0</far>
+          </clip>
+        </camera>
+        <always_on>1</always_on>
+      </sensor>
+    </xacro:if>
   </gazebo>
 
   <ros2_control name="GazeboSimSystem" type="system">
@@ -257,6 +292,18 @@
       <odom_publish_frequency>50</odom_publish_frequency>
       <publish_tf>false</publish_tf>
     </plugin>
+
+    <!-- The rover's own body is a labelled class, not a hardcoded row: the
+         chassis fills the bottom ~10% of the frame (task 1.4) and the
+         segmenter must learn it rather than inherit CHASSIS_FRAC. Lives in
+         this <gazebo> block rather than its own: a second reference-less
+         <gazebo> element makes urdf2sdf drop the ros2_control system plugin,
+         and the controllers then fail to load (measured). -->
+    <xacro:if value="$(arg labels)">
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
+        <label>${LABEL_ROVER}</label>
+      </plugin>
+    </xacro:if>
   </gazebo>
 
 </robot>

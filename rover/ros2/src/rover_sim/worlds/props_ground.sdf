@@ -32,6 +32,7 @@
 
     <model name="ground_plane">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>
       <link name="link">
         <collision name="collision">
           <geometry>
@@ -53,6 +54,7 @@
 
     <model name="red_barrel">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>2</label></plugin>
       <pose>4 1.5 0.25 0 0 0</pose>
       <link name="link">
         <collision name="collision">
@@ -70,6 +72,7 @@
 
     <model name="blue_barrel">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>2</label></plugin>
       <pose>4 -1.5 0.25 0 0 0</pose>
       <link name="link">
         <collision name="collision">
@@ -87,6 +90,7 @@
 
     <model name="red_crate">
       <static>true</static>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>2</label></plugin>
       <pose>6 0 0.2 0 0 0</pose>
       <link name="link">
         <collision name="collision">
