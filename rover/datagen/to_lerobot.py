@@ -5,6 +5,7 @@ Runs in the lerobot environment (smolvla-edge:sim image), NOT in the ROS
 container. Frame-aligned features at the camera rate (15 Hz):
 
   observation.image    RGB video (native 1280x800)
+  observation.bev      120x120 BEV video, [observed, obstacle, goal]  (--bev)
   observation.state    [speed, yaw_rate, steering]     (interpolated to frame t)
   observation.gt_pose  [x, y, yaw]                     (interpolated to frame t)
   action               [v, w] expert command           (zero-order hold)
@@ -81,7 +82,8 @@ def lerp_yaw(pose_rows, t):
 
 def convert(raw_root, out_root, repo_id, fps, include_failures,
             chunk_k=0, chunk_dt=0.25, use_paraphrase=False, scenes=None,
-            goal_state_p_drop=None, chunk_arclen=0.0, oversample_approach=0):
+            goal_state_p_drop=None, chunk_arclen=0.0, oversample_approach=0,
+            bev_weights=None, bev_hz=5.0):
     import cv2
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
@@ -96,6 +98,17 @@ def convert(raw_root, out_root, repo_id, fps, include_failures,
         from relabel import goal_state
     if use_paraphrase:
         from instructions import paraphrase
+    bev = None
+    if bev_weights:
+        import sys as _sys
+        _sys.path.insert(0, str(pathlib.Path(__file__).parent))
+        from bev_render import EpisodeBevRenderer, goal_body_from_state
+        # Built once and reset per episode: the accumulator is stateful, and
+        # carrying it across episodes would leak the previous scene's obstacles
+        # into this one's memory.
+        bev = EpisodeBevRenderer(weights=bev_weights, hz=bev_hz)
+        print(f'BEV second camera key: {bev_weights} at {bev_hz} Hz '
+              f'(frames are {fps} Hz; the grid is held between ticks, as live)')
 
     # Goal-channel noise (task 2.11 / design D10): per-episode bias models the
     # acquisition path's systematic error (one detection, held by goal memory),
@@ -131,6 +144,13 @@ def convert(raw_root, out_root, repo_id, fps, include_failures,
                                 'names': ['x', 'y', 'yaw']},
         'action': action_feature,
     }
+    if bev is not None:
+        # A second CAMERA key, not a state vector: B5's whole argument is that
+        # SmolVLA already accepts multiple cameras, so the BEV enters as pixels
+        # and needs no modeling change. Channels are [observed, obstacle, goal].
+        features['observation.bev'] = {
+            'dtype': 'video', 'shape': (120, 120, 3),
+            'names': ['height', 'width', 'channels']}
     ds = LeRobotDataset.create(repo_id=repo_id, fps=fps, root=out,
                                features=features, robot_type='ackermann_1_16',
                                use_videos=True)
@@ -164,6 +184,8 @@ def convert(raw_root, out_root, repo_id, fps, include_failures,
             task = paraphrase(goal['color'], goal['shape'], cfg['seed'])
         track = (PoseTrack(pose_rows)
                  if (chunk_k or goal_state_p_drop is not None) else None)
+        if bev is not None:
+            bev.reset()                  # per-episode memory, never carried
 
         goal_cfg = None
         if goal_state_p_drop is not None:
@@ -207,13 +229,23 @@ def convert(raw_root, out_root, repo_id, fps, include_failures,
                     gs = gs + [1.0 / max(_m.hypot(gs[0], gs[1]), 0.3)]
                 obs_state = np.concatenate(
                     [obs_state, np.asarray(gs, dtype=np.float32)])
+            gt_pose = np.asarray(lerp_yaw(pose_rows, fr['t']), dtype=np.float32)
             frame = {
                 'observation.image': cv2.cvtColor(img, cv2.COLOR_BGR2RGB),
                 'observation.state': obs_state,
-                'observation.gt_pose': np.asarray(lerp_yaw(pose_rows, fr['t']),
-                                                  dtype=np.float32),
+                'observation.gt_pose': gt_pose,
                 'action': action,
             }
+            if bev is not None:
+                # Same goal the state channel carries -- including its noise and
+                # its dropout -- so the two views cannot disagree about where
+                # the target is.
+                goal_body = (goal_body_from_state(obs_state[3:])
+                             if goal_cfg is not None else None)
+                frame['observation.bev'] = bev.render(
+                    frame['observation.image'],
+                    (float(gt_pose[0]), float(gt_pose[1]), float(gt_pose[2])),
+                    fr['t'], goal_body)
             reps = 1
             if (oversample_approach and goal_cfg is not None and not dropped):
                 rng_now = float(np.hypot(obs_state[3], obs_state[4]))
@@ -255,6 +287,13 @@ def main():
                          '(early-stop fix; 0 = time-parameterized default)')
     ap.add_argument('--oversample-approach', type=int, default=0,
                     help='extra copies of frames with goal range 0.6-1.5 m')
+    ap.add_argument('--bev', default=None, metavar='WEIGHTS',
+                    help='add observation.bev, a 120x120 BEV rendered offline '
+                         'from the recorded frames and gt_pose stream with the '
+                         'task-1.3 ground segmenter (no sim re-run needed)')
+    ap.add_argument('--bev-hz', type=float, default=5.0,
+                    help='rasterization cadence; matches bev_node period_s=0.2 '
+                         'so the dataset sees no more evidence than the robot')
     ap.add_argument('--goal-state', type=float, default=None, metavar='P_DROP',
                     help='append the 4-dim goal channel [gx, gy, cos, sin] to '
                          'observation.state (task 2.11 / design D10); the value '
@@ -267,6 +306,7 @@ def main():
             args.paraphrase,
             scenes=[s for s in args.scenes.split(',') if s] or None,
             goal_state_p_drop=args.goal_state, chunk_arclen=args.chunk_arclen,
+            bev_weights=args.bev, bev_hz=args.bev_hz,
             oversample_approach=args.oversample_approach)
 
 

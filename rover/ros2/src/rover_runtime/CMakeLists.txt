@@ -14,6 +14,7 @@ install(
     scripts/bev_projection.py
     scripts/bev_segmenter.py
     scripts/bev_node.py
+    scripts/bev_capture.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

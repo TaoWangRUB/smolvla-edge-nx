@@ -34,6 +34,7 @@ Interfaces
 """
 
 import threading
+from collections import deque
 
 import numpy as np
 
@@ -41,6 +42,7 @@ try:
     import rclpy
     from rclpy.node import Node
     from rclpy.parameter import Parameter
+    from rclpy.time import Time
     from nav_msgs.msg import OccupancyGrid, Odometry
     from sensor_msgs.msg import Image
     from std_msgs.msg import Float32MultiArray
@@ -52,6 +54,11 @@ except ImportError:      # pragma: no cover - exercised only outside ROS
 from bev_labels import LABEL_GROUND, is_ground
 from bev_projection import (AGE_S, CH_OBSERVED, CH_OBSTACLE, COL_STRIDE,
                             BevGrid, OdomBevGrid, chassis_row, rasterize)
+
+
+def stamp_s(header):
+    return header.stamp.sec + header.stamp.nanosec * 1e-9
+
 
 GROUND_LABEL = LABEL_GROUND
 BOOTSTRAP_TOL = 40.0      # RGB euclidean distance, 0-255
@@ -154,8 +161,11 @@ class BevNode(Node):
         self.acc = OdomBevGrid(age_s=float(self.get_parameter('age_s').value))
 
         self.rgb = None
-        self.labels = None
+        self.rgb_t = None
+        self.rgbs = {}
+        self.labels = {}
         self.pose = None
+        self.poses = deque(maxlen=64)
         self.goal = None
         self._busy = False
 
@@ -179,6 +189,13 @@ class BevNode(Node):
             return
         a = np.frombuffer(m.data, dtype=np.uint8).reshape(m.height, m.width, 3)
         self.rgb = a[:, :, ::-1] if m.encoding == 'bgr8' else a
+        self.rgbs[stamp_s(m.header)] = self.rgb
+        while len(self.rgbs) > 16:
+            del self.rgbs[next(iter(self.rgbs))]
+        # The IMAGE's stamp is the observation time, not the tick's. A frame can
+        # be a whole camera period old by the time the timer fires, and at
+        # 0.5 m/s that is ~0.1 m of pose error baked into the ego crop.
+        self.rgb_t = stamp_s(m.header)
 
     def on_labels(self, m):
         # gz's semantic labels_map arrives as rgb8 with the id in every
@@ -186,13 +203,38 @@ class BevNode(Node):
         n = {'mono8': 1, 'rgb8': 3, 'bgr8': 3}.get(m.encoding)
         if n is None:
             return
-        self.labels = np.frombuffer(m.data, dtype=np.uint8).reshape(
-            m.height, m.width, n)[:, :, 0]
+        # Keyed by stamp, not "latest": the label camera is a SEPARATE sensor
+        # from the RGB one and their messages interleave, so taking whichever
+        # arrived last pairs a mask with the wrong frame. Measured: only 5 of
+        # 34 grids matched an offline render of the same episode until this
+        # was keyed, and the two are the same code on the same pixels.
+        self.labels[stamp_s(m.header)] = np.frombuffer(
+            m.data, dtype=np.uint8).reshape(m.height, m.width, n)[:, :, 0]
+        while len(self.labels) > 16:
+            del self.labels[next(iter(self.labels))]
 
     def on_odom(self, m):
         from goal_memory_node import quat_yaw
         p = m.pose.pose.position
         self.pose = (p.x, p.y, quat_yaw(m.pose.pose.orientation))
+        # Short history so a frame can be paired with the pose it was actually
+        # taken at. 50 Hz odom, ~1 s of depth -- enough to cover any plausible
+        # camera latency without becoming a TF buffer.
+        self.poses.append((stamp_s(m.header), self.pose))
+
+    def pose_at(self, t):
+        """Recorded pose nearest time t, or the latest if there is no history.
+
+        Deliberately nearest-sample rather than interpolated: it is exactly
+        what `datagen/bev_render.py` does offline, and `test_bev_replay.py`
+        requires the two to agree. If this becomes interpolation, that one
+        must move with it.
+        """
+        if not self.poses:
+            return self.pose
+        if t is None:
+            return self.poses[-1][1]
+        return min(self.poses, key=lambda r: abs(r[0] - t))[1]
 
     def on_goal(self, m):
         if len(m.data) >= 4:
@@ -204,11 +246,32 @@ class BevNode(Node):
         self._busy = True
         # Rasterization is tens of milliseconds of Python; keep it off the
         # executor or /clock and the 50 Hz tracker queue behind it.
-        threading.Thread(target=self._build, args=(self.rgb, self.labels,
-                                                   self.pose, self.goal),
+        t, rgb, labels = self.select()
+        if rgb is None:
+            self._busy = False
+            return
+        threading.Thread(target=self._build,
+                         args=(rgb, labels, self.pose_at(t), self.goal, t),
                          daemon=True).start()
 
-    def _build(self, rgb, labels, pose, goal):
+    def select(self):
+        """Newest (stamp, rgb, labels) the node can rasterize consistently.
+
+        In `labels` mode the two images come from SEPARATE gz sensors and the
+        label frame can lag its RGB by a message, so taking the newest RGB and
+        whatever labels exist pairs a mask with the wrong frame. Take the
+        newest stamp present in both instead; in the other modes the mask is a
+        function of the RGB alone and the newest frame is always usable.
+        """
+        if self.mask_source != 'labels':
+            return self.rgb_t, self.rgb, None
+        common = [t for t in self.rgbs if t in self.labels]
+        if not common:
+            return None, None, None
+        t = max(common)
+        return t, self.rgbs[t], self.labels[t]
+
+    def _build(self, rgb, labels, pose, goal, t):
         try:
             if self.mask_source == 'unet':
                 mask = self.seg.mask(rgb)
@@ -220,16 +283,20 @@ class BevNode(Node):
                 mask = ground_mask_bootstrap(rgb)
 
             grid = rasterize(mask, col_stride=self.col_stride)
-            stamp = self.get_clock().now()
+            # Everything downstream is timestamped with the IMAGE, not with
+            # now(): the accumulator ages evidence in observation time, and a
+            # consumer that fuses /bev/image with anything else needs the
+            # stamp to mean "when this was seen", not "when it was published".
+            if t is None:
+                t = self.get_clock().now().nanoseconds * 1e-9
 
             if self.accumulate and pose is not None:
-                t = stamp.nanoseconds * 1e-9
                 self.acc.integrate(grid, pose, t)
                 grid = self.acc.crop_ego(pose, t, grid=grid)
             if goal is not None:
                 grid.render_goal(*goal)
 
-            msg_stamp = stamp.to_msg()
+            msg_stamp = Time(seconds=t).to_msg()
             self.pub_img.publish(to_image_msg(grid, msg_stamp))
             self.pub_map.publish(to_occupancy(grid, msg_stamp))
         finally:

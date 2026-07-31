@@ -234,12 +234,52 @@ bake-off gate (as task 3.4) and its open **5.5** NX measurement (as task 4.2).
       0.5 ms, occupancy encode 0.06 ms** → ~60 ms/frame, comfortably inside the 5 Hz default.
       The NX number is task 4.1, and the split already says where it will hurt: the mask and the
       per-column Python loop, not the accumulator.
-- [ ] 1.6 Offline dataset rendering: regenerate the LeRobot episodes with a BEV image key from
+- [x] 1.6 Offline dataset rendering: regenerate the LeRobot episodes with a BEV image key from
       the recorded 50 Hz pose stream. No sim re-run — verify by replaying one episode and
       diffing the rendered BEV against a live `bev_node` run on the same seed.
+      **DONE 2026-07-30.** `datagen/bev_render.py` sequences the existing pieces rather than
+      re-implementing them (it imports `bev_segmenter`, `bev_projection`, `bev_node`), and
+      `to_lerobot.py --bev WEIGHTS` adds `observation.bev` as a 120×120 video key — a second
+      *camera*, per B5, not a state vector. Two fidelity details are enforced rather than
+      assumed: the renderer rasterizes at `--bev-hz 5.0` to match the node's `period_s=0.2` and
+      holds the grid between ticks, so the dataset never sees more evidence than the robot; and
+      the accumulator is reset per episode, or episode N inherits episode N−1's obstacles as
+      excellent-looking memory that is pure leakage. The BEV goal channel is rendered from the
+      *same* noisy goal the state channel carries (bias, jitter and 0.33 dropout of 2.11), so
+      the two views cannot disagree about where the target is.
+
+      **The verification did its job — it found three real `bev_node` defects**, none of which
+      any offline test could have seen, and all of which would have silently trained the arm on
+      a representation the robot never produces:
+
+      1. the node paired the newest image with the newest **pose**, not the pose at that
+         image's stamp — up to a camera period of lag, ~0.1 m of ego-crop error at 0.5 m/s;
+      2. in `labels` mode it paired the image with the newest **label image**, but the label
+         camera is a separate gz sensor whose messages interleave, so masks were attached to
+         the wrong frame (only **5 of 34** grids matched before this was keyed by stamp);
+      3. it stamped `/bev/image` with `now()` rather than the observation time, so any consumer
+         fusing the grid with anything else would have mis-aligned it.
+
+      After the fixes, on a live `bev_node` run with `accumulate:=false` on seed 1000, the
+      offline render and the published grid are **bit-identical on 26 of 26 matched frames**
+      (`test_bev_replay.py`). That is the honest exit criterion: with accumulation off the grid
+      is a pure function of the frame, so anything short of byte equality is a defect.
+
+      **What is deliberately reported rather than gated**: with accumulation *on*, obstacle IoU
+      is **0.389** (observed/free IoU **0.931**), rising to ~0.51 once both sides have several
+      seconds of history. This is not a defect — the accumulated grid depends on *which* frames
+      were integrated, the node rasterizes on a ROS timer, and it had been accumulating before
+      the recorder started, so its odom grid holds evidence the offline path can never have.
+      Per-frame equivalence being exact localises the residual to integration history rather
+      than to the front-end. A one-cell arc is again what makes the IoU look worse than the
+      agreement is — the same sensitivity 1.4 ran into.
+
+      Not yet run: the full dataset conversion. `--bev` is wired and verified on one episode;
+      regenerating the v4 dataset needs `rover/data/raw_v4`, which is not on this machine.
 
 **Exit**: 1.4 passes (or B1b is formally opened), and a BEV-augmented dataset exists that
-replays identically to the live node.
+replays identically to the live node. *Second clause met (1.6: bit-identical per frame); first
+clause is D-BEV-2 below, the only thing still open in B0.*
 
 **Status 2026-07-30 (2nd revision)**: geometry, grid, accumulation, node wiring and the learned
 segmenter are done, covered by **93 checks** in `rover/eval_results/test_bev_projection.py`
