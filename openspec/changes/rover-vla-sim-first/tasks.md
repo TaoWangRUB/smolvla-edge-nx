@@ -477,6 +477,18 @@ purchase is gated behind M2 (except camera *selection*, which is an M0 task by d
       the 0.6 m ring. Calibrated camera height 0.20 m (data fit and URDF derivation agree).
       Key gotcha recorded in design.md: query ONE phrase per detector pass — multi-query
       suppression zeroed 13/39 targets and mimicked a capability limit.
+      **AMENDED 2026-07-30 — the 0.20 m here was wrong, and these numbers are stale in the
+      favourable direction.** `rover-bev-frontend` task 1.4 re-measured the camera height four
+      independent ways and corrected it to **0.1785 m**: the URDF gives 0.150 + 0.0385 = 0.1885
+      above the surface the rover *rests* on, but `scene_manager.ground_sdf` spawns the
+      randomized ground slab as a **visual-only** 10 mm box with no `<collision>`, so the ground
+      the camera sees is 10 mm higher than the ground the wheels touch. The "URDF derivation
+      agrees" note above missed that term. Since `r = h·f/v`, 0.20 over-ranged every projection
+      by 12%. Re-measured on the 10 expert eval traces, the correction takes position error
+      **0.50 → 0.15 m median** (p90 0.64 → 0.35) and selection **8/9 → 9/9**. The 59-episode v4
+      numbers above have NOT been re-run — `rover/data/raw_v4` is not on the current machine —
+      so they should be regenerated before being quoted again; expect them to improve. The 10 mm
+      term is a sim artifact and must be re-calibrated, not ported, on hardware.
 - [ ] 5.3 Privileged-goal integration test (D9 step b) — needs the sim; blocked on v4 datagen.
       Publish the true goal to `/goal_memory/set_odom`, drive with the tracker, confirm
       out-of-view goals are still reached. This is the user's stated fallback ("just tell it

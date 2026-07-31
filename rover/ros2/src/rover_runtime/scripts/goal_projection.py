@@ -28,13 +28,31 @@ CAM_H = 800
 CAM_HFOV = math.radians(100.0)
 CAM_PITCH = 0.0        # radians, positive = tilted down
 
-# Camera height is measured ABOVE GROUND, not above base_link. The URDF mounts
-# the camera 0.15 m above base_link, but base_link itself rides above the floor
-# (nested wheel_diameter/base_elevation offsets), so the URDF number alone
-# under-ranges by ~25%. Calibrated against recorded episodes with known prop
-# positions -- see rover/eval_results/calibrate_projection.py. On hardware,
-# re-run that calibration rather than trusting a tape measure.
-CAM_HEIGHT = 0.20
+# Camera height is measured ABOVE THE GROUND THE CAMERA SEES, not above
+# base_link and not above the collision plane. Two offsets stack:
+#
+#   0.150   URDF: camera link above base_link
+# + 0.0385  wheel radius (wheel joints sit at base_link z = 0), i.e. the
+#           height of base_link above the surface the rover RESTS on
+# - 0.010   scene_manager.ground_sdf spawns the randomized ground slab as a
+#           10 mm VISUAL-ONLY box (no <collision>) on top of the base plane,
+#           so the rover rests 10 mm below the ground it can see
+# = 0.1785
+#
+# Corrected from 0.20 on 2026-07-30 (change rover-bev-frontend, task 1.4
+# re-run). Since r = h*f/v, a wrong h scales EVERY range by h_true/h_used, and
+# 0.20 over-ranged by 12%: +0.247 m of systematic radial bias at typical prop
+# range, which task 1.4 first mis-attributed to segmentation. The value is
+# confirmed four ways -- the arithmetic above; the signed-error zero crossing
+# against ground-truth label masks; `test_acquisition_offline.py --calibrate`,
+# the script that produced 0.20, which now returns 0.18 and halves its median
+# position error from 0.42 m to 0.22 m; and `parking_lot`, which is in
+# NO_SLAB_SCENES and whose zero crossing sits 0.011 m higher, exactly the slab.
+#
+# NOTE for the real rover: the 10 mm term is a SIM ARTIFACT. On hardware the
+# ground the camera sees is the ground the wheels touch, so re-run the
+# calibration rather than porting this number or trusting a tape measure.
+CAM_HEIGHT = 0.1785
 
 # The camera sits forward of base_link (wheel_base/2 + 0.10). Projection yields
 # range from the CAMERA; the tracker and the labels use the BODY frame, so this
