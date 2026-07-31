@@ -29,6 +29,19 @@
       "0-1": 0.07951932899624783,
       "1-3": 0.030276204593930482,
       "3-5": 0.05247017755091672
+    },
+    "gate": {
+      "range_m": 3.0,
+      "recall": 0.8888888888888888,
+      "contact_err_median": 0.08096442696749415,
+      "fp_rate": 0.3610530714584204,
+      "thresholds": {
+        "recall": 0.9,
+        "contact_err_median": 0.1,
+        "fp_rate": 0.2
+      },
+      "props_scored": 108,
+      "pass": false
     }
   },
   "episodes": [

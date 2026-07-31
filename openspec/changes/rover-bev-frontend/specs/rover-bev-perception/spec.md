@@ -12,8 +12,25 @@ SHALL NOT be introduced without a measured failure of the projective front-end.
 #### Scenario: Geometry recovered within the honest range
 
 - **WHEN** occupancy is compared against ground-truth prop footprints on recorded episodes
-- **THEN** IoU is at least 0.5 for props within 3 m, and results are reported binned by range
-  so the documented `dr/dv = r²/(f·h)` degradation is visible rather than averaged away
+- **THEN** for props within 3 m the grid SHALL find at least 90% of them, place the nearest
+  predicted obstacle cell within 0.10 m of the true near face (median), and keep spurious cells
+  below 20% of those predicted, with results reported binned by range so the documented
+  `dr/dv = r²/(f·h)` degradation is visible rather than averaged away
+
+  The criteria are stated as recall, contact error and false-positive rate rather than as
+  footprint IoU because a contact-row raster paints a **one-cell-thick arc** while the footprint
+  is a filled disc: with a perfect (simulator-label) mask and exact calibration, footprint IoU
+  measures 0.18–0.25, so an IoU threshold would test the scoring rather than the front-end.
+  The thresholds are set by the consumer — 0.10 m is two cells, inside the planner's ~0.2 m
+  inflation radius, so smaller errors cannot change a plan. Footprint IoU and its analytic
+  ceiling SHALL still be reported.
+
+#### Scenario: The criteria still reject a worse front-end
+
+- **WHEN** the same measurement is run against the colour-threshold segmentation heuristic, or
+  against a mis-calibrated camera height
+- **THEN** it fails, so the criteria discriminate rather than merely ratify the shipped
+  configuration
 
 #### Scenario: Height smear is excluded by construction
 

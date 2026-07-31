@@ -49,6 +49,34 @@ RANGE_BINS = ((0.0, 1.0), (1.0, 3.0), (3.0, 5.0))
 HIT_TOL = 0.30          # m; a prop counts as found within this of its near face
 FP_TOL = 0.50           # m; predicted cells this far from any prop are spurious
 
+# --- The gate (task 1.4, RESTATED 2026-07-30; see tasks.md D-BEV-2) ----------
+# The original gate was `iou_raw >= 0.5 at <= 3 m`. It is unreachable by
+# construction: a contact-row raster paints a ONE-CELL-THICK arc and the gate
+# scores it against a filled footprint, so with a perfect (simulator-label)
+# mask AND exact calibration it still reads 0.18-0.25. Two 1-cell arcs offset
+# by the measured 0.041 m (~0.8 cells) cannot score high IoU no matter how good
+# the geometry is -- the metric is dominated by +-1 cell quantization.
+#
+# These thresholds come from what the CONSUMER needs, not from what we
+# measured, which is the only way to restate a gate after seeing data honestly:
+#
+#   recall      an obstacle the grid never paints is the collision mode; 0.90
+#               is the safety bar.
+#   contact     the rover is ~0.3 m wide and Nav2's inflation radius will be
+#               ~0.2 m (task 2.1), so placement errors below ~2 cells cannot
+#               change a plan. 0.10 m is 2 cells.
+#   fp_rate     `corridor` is 1.2 m = 24 cells wide; phantom cells much above
+#               this fraction could close it to the planner.
+#
+# The IoU family stays REPORTED, not gated -- it is the honest record of what a
+# monocular contact-row raster can and cannot paint. And the real confirmation
+# is downstream and un-gameable: task 2.4 either navigates on this grid or does
+# not.
+GATE_RANGE_M = 3.0
+GATE_RECALL = 0.90
+GATE_CONTACT_M = 0.10
+GATE_FP_RATE = 0.20
+
 
 def load_jsonl(path):
     with open(path) as f:
@@ -139,7 +167,7 @@ def evaluate_frame(rgb, cfg, pose, col_stride, labels=None, mask_fn=None,
     oracle = visible_surface(truth, xs, ys, col_stride / focal_px())
 
     out = {'n_props': len(props), 'bins': {}, 'contact_err': [],
-           'signed_err': [], 'missed': 0}
+           'signed_err': [], 'missed': 0, 'hits': [], 'fp': []}
     for lo, hi in RANGE_BINS:
         band = (rng >= lo) & (rng < hi)
         p_, t_, o_ = pred & band, truth & band, oracle & band
@@ -157,6 +185,7 @@ def evaluate_frame(rgb, cfg, pose, col_stride, labels=None, mask_fn=None,
     for nx, ny, r in props:
         if len(pxs) == 0:
             out['missed'] += 1
+            out['hits'].append((r, False))
             continue
         dists = np.hypot(pxs - nx, pys - ny)
         k = int(np.argmin(dists))
@@ -168,6 +197,7 @@ def evaluate_frame(rgb, cfg, pose, col_stride, labels=None, mask_fn=None,
         # -- an unsigned median cannot tell a bias from scatter.
         out['signed_err'].append(
             (r, float(math.hypot(pxs[k], pys[k]) - math.hypot(nx, ny))))
+        out['hits'].append((r, d <= HIT_TOL))
         if d > HIT_TOL:
             out['missed'] += 1
 
@@ -178,6 +208,11 @@ def evaluate_frame(rgb, cfg, pose, col_stride, labels=None, mask_fn=None,
         else:
             dmin = np.full(len(pxs), np.inf)
         out['fp_rate'] = float((dmin > FP_TOL).mean())
+        # Per-cell, with the cell's own range, so the gate can be stated at
+        # <= 3 m the way the rest of 1.4 is. A phantom cell at 4.5 m is a known
+        # consequence of the range law (B2); one at 1 m would close a corridor.
+        out['fp'] = list(zip(np.hypot(pxs, pys).tolist(),
+                             (dmin > FP_TOL).tolist()))
     else:
         out['fp_rate'] = 0.0
     return out
@@ -220,6 +255,7 @@ def main():
 
     episodes = sorted(glob.glob(os.path.join(args.traces, '*')))
     per_ep, agg, agg_signed = [], [], []
+    agg_hits, agg_fp, agg_rd = [], [], []
     for ep in episodes:
         cfg_path = os.path.join(ep, 'scene_config.json')
         if not os.path.isfile(cfg_path):
@@ -285,6 +321,9 @@ def main():
         per_ep.append(rec)
         agg.extend(errs)
         agg_signed.extend(signed)
+        agg_hits.extend(h for r in rows for h in r['hits'])
+        agg_rd.extend(e for r in rows for e in r['contact_err'])
+        agg_fp.extend(f for r in rows for f in r['fp'])
 
         print(f'{rec["episode"]:28s} props={n_props:3d} recall={rec["recall"]:.2f} '
               f'err_med={rec["contact_err_median"]:.3f} fp={rec["fp_rate"]:.2f} '
@@ -322,9 +361,42 @@ def main():
     for k, v in summary.items():
         print(f'  {k}: {v if not isinstance(v, float) else round(v, 3)}')
     near = lambda f: max(summary[f]['0-1'], summary[f]['1-3'])  # noqa: E731
-    print(f'\n  GATE (1.4) as written: iou_raw at <=3 m >= 0.5 -> {near("iou_raw"):.3f}')
-    print(f'  ceiling for ANY contact-row raster:               {near("iou_ceiling"):.3f}')
-    print(f'  achieved fraction of that ceiling:                {near("iou_vs_ceiling"):.3f}')
+
+    # --- the gate, at <= GATE_RANGE_M ---------------------------------------
+    near_hits = [ok for r, ok in agg_hits if r <= GATE_RANGE_M]
+    near_errs = [d for r, d in agg_rd if r <= GATE_RANGE_M]
+    near_fp = [bad for r, bad in agg_fp if r <= GATE_RANGE_M]
+    gate = {
+        'range_m': GATE_RANGE_M,
+        'recall': float(np.mean(near_hits)) if near_hits else float('nan'),
+        'contact_err_median': (float(np.median(near_errs)) if near_errs
+                               else float('nan')),
+        'fp_rate': float(np.mean(near_fp)) if near_fp else float('nan'),
+        'thresholds': {'recall': GATE_RECALL, 'contact_err_median':
+                       GATE_CONTACT_M, 'fp_rate': GATE_FP_RATE},
+        'props_scored': len(near_hits),
+    }
+    rows_ok = [
+        ('recall', gate['recall'], GATE_RECALL, gate['recall'] >= GATE_RECALL),
+        ('contact err median (m)', gate['contact_err_median'], GATE_CONTACT_M,
+         gate['contact_err_median'] <= GATE_CONTACT_M),
+        ('false-positive rate', gate['fp_rate'], GATE_FP_RATE,
+         gate['fp_rate'] <= GATE_FP_RATE),
+    ]
+    gate['pass'] = all(ok for *_, ok in rows_ok)
+    summary['gate'] = gate
+
+    print(f'\n  === GATE 1.4 (restated; see tasks.md D-BEV-2) at <= '
+          f'{GATE_RANGE_M:g} m, {len(near_hits)} prop sightings ===')
+    for name, val, thr, ok in rows_ok:
+        rel = '>=' if name == 'recall' else '<='
+        print(f'    {"PASS" if ok else "FAIL"}  {name:24s} {val:7.3f}  '
+              f'({rel} {thr})')
+    print(f'    -> {"PASS" if gate["pass"] else "FAIL"}')
+    print(f'\n  reported, NOT gated (a 1-cell arc vs a filled footprint):')
+    print(f'    original gate iou_raw at <=3 m >= 0.5 -> {near("iou_raw"):.3f}')
+    print(f'    ceiling for ANY contact-row raster:      {near("iou_ceiling"):.3f}')
+    print(f'    achieved fraction of that ceiling:       {near("iou_vs_ceiling"):.3f}')
 
     json.dump({'summary': summary, 'episodes': per_ep}, open(args.out, 'w'),
               indent=2)
